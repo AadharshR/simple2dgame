@@ -1,0 +1,1473 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Dota 2 - Team Battle Arena</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body {
+  background: #0a0a12;
+  font-family: 'Segoe UI', sans-serif;
+  overflow: hidden;
+  height: 100vh;
+  color: #ddd;
+}
+
+/* ===== HERO SELECT ===== */
+#hero-select {
+  position: fixed; inset: 0;
+  background: linear-gradient(135deg, #0a0a1a, #1a0a2a);
+  z-index: 500;
+  display: flex; flex-direction: column;
+  align-items: center; justify-content: center; gap: 20px;
+}
+#hero-select h1 { font-size: 32px; color: #ffcc00; text-transform: uppercase; letter-spacing: 3px; }
+#hero-select p { color: #999; font-size: 14px; }
+#hero-grid { display: grid; grid-template-columns: repeat(5,1fr); gap: 12px; max-width: 750px; }
+.hero-card {
+  background: rgba(255,255,255,0.05); border: 2px solid #333;
+  border-radius: 10px; padding: 10px 8px; text-align: center;
+  cursor: pointer; transition: all 0.2s; min-width: 130px;
+}
+.hero-card:hover { border-color: #ffcc00; background: rgba(255,204,0,0.08); transform: translateY(-3px); }
+.hero-card img { width: 64px; height: 64px; border-radius: 8px; margin-bottom: 6px; object-fit: cover; border: 1px solid #555; }
+.hero-card .name { font-size: 12px; font-weight: bold; margin-bottom: 2px; }
+.hero-card .role { font-size: 10px; color: #888; }
+.hero-card .spells-preview { font-size: 8px; color: #666; margin-top: 4px; line-height: 1.3; }
+
+/* ===== BATTLEFIELD ===== */
+#battlefield {
+  position: relative; width: 100vw; height: 100vh;
+  overflow: hidden; display: none;
+}
+#battlefield canvas { position: absolute; inset: 0; }
+#battlefield.targeting-enemy { cursor: crosshair; }
+#battlefield.targeting-ground { cursor: crosshair; }
+#battlefield.targeting-ally { cursor: pointer; }
+
+.hero-unit {
+  position: absolute; width: 52px; height: 52px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  z-index: 10; user-select: none; overflow: visible;
+}
+.hero-unit img {
+  width: 44px; height: 44px; border-radius: 50%; object-fit: cover;
+  border: 2px solid #555; pointer-events: none;
+}
+.hero-unit.clickable { pointer-events: auto; cursor: crosshair; }
+.hero-unit:not(.clickable) { pointer-events: none; }
+.hero-unit.player-hero { width: 60px; height: 60px; }
+.hero-unit.player-hero img { width: 52px; height: 52px; border-color: #ffcc00; border-width: 3px; }
+.hero-unit::after {
+  content: ''; position: absolute; inset: -5px; border-radius: 50%;
+  border: 2px solid transparent; opacity: 0.6;
+}
+.hero-unit.radiant::after { border-color: #2ecc40; }
+.hero-unit.dire::after { border-color: #ff4444; }
+.hero-unit.player-hero::after { border-color: #ffcc00; border-width: 3px; opacity: 0.9; }
+.hero-unit.target-hover { filter: brightness(1.4); transform: scale(1.1); }
+.hero-unit.stunned img { filter: brightness(0.4); }
+.hero-unit.shielded::after { border-color: #ffcc00 !important; opacity: 1; }
+
+/* Stun indicator */
+.stun-indicator {
+  position: absolute; top: -18px; left: 50%; transform: translateX(-50%);
+  font-size: 14px; animation: spin 0.6s linear infinite;
+}
+@keyframes spin { from { transform: translateX(-50%) rotate(0deg); } to { transform: translateX(-50%) rotate(360deg); } }
+
+.hero-label {
+  position: absolute; bottom: -14px; font-size: 7px; font-weight: bold;
+  white-space: nowrap; text-shadow: 0 0 4px #000, 0 0 8px #000;
+  pointer-events: none;
+}
+.hp-bg {
+  position: absolute; top: -8px; width: 46px; height: 5px;
+  background: #222; border-radius: 3px; left: 50%; transform: translateX(-50%); overflow: hidden;
+  pointer-events: none;
+}
+.hp-fill { height: 100%; border-radius: 3px; transition: width 0.2s; }
+.radiant .hp-fill { background: #2ecc40; }
+.dire .hp-fill { background: #ff4444; }
+.player-hero .hp-fill { background: #2ecc40; }
+.mana-bg {
+  position: absolute; top: -2px; width: 46px; height: 3px;
+  background: #111; border-radius: 3px; left: 50%; transform: translateX(-50%); overflow: hidden;
+  pointer-events: none;
+}
+.mana-fill { height: 100%; background: #3498db; border-radius: 3px; transition: width 0.2s; }
+.dead-unit { opacity: 0.15; filter: grayscale(1); }
+
+/* ===== RANGE / GROUND INDICATORS ===== */
+#range-indicator {
+  position: absolute; border-radius: 50%; border: 1px dashed rgba(255,255,255,0.2);
+  pointer-events: none; z-index: 3; display: none;
+}
+#ground-cursor {
+  position: absolute; border-radius: 50%; border: 2px solid;
+  pointer-events: none; z-index: 5; display: none; opacity: 0.4;
+}
+
+/* ===== HUD ===== */
+#hud {
+  position: fixed; bottom: 0; left: 0; right: 0; height: 90px;
+  background: linear-gradient(to top, rgba(0,0,0,0.95), rgba(0,0,0,0.75));
+  z-index: 100; display: none; align-items: center; justify-content: center; gap: 20px;
+  border-top: 1px solid #333;
+}
+#hud-portrait { width: 50px; height: 50px; border-radius: 8px; border: 2px solid #ffcc00; object-fit: cover; }
+#hud-info { display: flex; flex-direction: column; gap: 1px; }
+#hud-info .hud-name { font-size: 14px; font-weight: bold; }
+#hud-info .hud-kills { font-size: 10px; color: #888; }
+#hud-bars { display: flex; flex-direction: column; gap: 3px; width: 140px; }
+.hud-bar-bg { height: 13px; border-radius: 4px; overflow: hidden; position: relative; }
+.hud-bar-bg span {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%);
+  font-size: 9px; font-weight: bold; text-shadow: 0 0 3px #000; z-index: 2;
+}
+#hud-hp-bg { background: #2a1a1a; }
+#hud-hp { height: 100%; background: #2ecc40; transition: width 0.2s; }
+#hud-mana-bg { background: #1a1a2a; }
+#hud-mana { height: 100%; background: #3498db; transition: width 0.2s; }
+
+#spell-bar { display: flex; gap: 5px; }
+.spell-slot {
+  width: 60px; height: 60px; background: rgba(255,255,255,0.06);
+  border: 2px solid #444; border-radius: 8px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  position: relative; cursor: pointer; transition: all 0.15s;
+}
+.spell-slot:hover { border-color: #888; }
+.spell-slot .key { position: absolute; top: 1px; left: 3px; font-size: 10px; font-weight: bold; color: #ffcc00; }
+.spell-slot .spell-name { font-size: 6px; text-align: center; line-height: 1.1; margin-top: 10px; color: #aaa; }
+.spell-slot .spell-icon { font-size: 16px; }
+.spell-slot .cd-overlay {
+  position: absolute; inset: 0; background: rgba(0,0,0,0.7); border-radius: 6px;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 15px; font-weight: bold; color: #ff6666;
+}
+.spell-slot .mana-cost { position: absolute; bottom: 1px; right: 3px; font-size: 7px; color: #4488cc; }
+.spell-slot .target-type { position: absolute; bottom: 1px; left: 3px; font-size: 6px; color: #555; }
+.spell-slot.ready { border-color: #ffcc00; }
+.spell-slot.no-mana { border-color: #334; opacity: 0.5; }
+.spell-slot.selected { border-color: #fff; background: rgba(255,204,0,0.15); box-shadow: 0 0 10px #ffcc0044; }
+.spell-slot.passive-slot { border-color: #4a4; background: rgba(0,255,0,0.08); cursor: default; opacity: 0.85; }
+.spell-slot.passive-slot .key { color: #4a4; }
+.spell-slot.passive-slot::before {
+  content: 'PASSIVE'; position: absolute; top: -8px; left: 50%; transform: translateX(-50%);
+  font-size: 6px; color: #4a4; background: #111; padding: 0 3px; border-radius: 2px;
+}
+
+#hud-hint { font-size: 9px; color: #444; text-align: center; line-height: 1.4; max-width: 80px; }
+
+#targeting-label {
+  position: fixed; bottom: 96px; left: 50%; transform: translateX(-50%);
+  background: rgba(0,0,0,0.85); padding: 5px 14px; border-radius: 6px;
+  font-size: 12px; color: #ffcc00; z-index: 150; display: none;
+  border: 1px solid #ffcc0044;
+}
+
+/* ===== KILL FEED ===== */
+#kill-feed {
+  position: fixed; top: 10px; right: 10px; width: 250px; max-height: 35vh;
+  overflow-y: auto; z-index: 100; display: flex; flex-direction: column; gap: 2px;
+}
+.kill-msg {
+  background: rgba(0,0,0,0.75); padding: 3px 8px; border-radius: 4px;
+  font-size: 10px; animation: slideIn 0.3s; border-left: 3px solid #ff4444;
+}
+
+/* ===== TEAM SCORE ===== */
+#team-score {
+  position: fixed; top: 10px; left: 50%; transform: translateX(-50%);
+  z-index: 100; display: none; align-items: center; gap: 20px;
+  background: rgba(0,0,0,0.8); padding: 6px 20px; border-radius: 8px;
+  font-size: 18px; font-weight: bold;
+}
+.radiant-score { color: #2ecc40; }
+.dire-score { color: #ff4444; }
+#team-score .vs { color: #666; font-size: 12px; }
+
+/* ===== VFX ===== */
+.dmg-float {
+  position: absolute; font-weight: bold; pointer-events: none; z-index: 20;
+  text-shadow: 0 0 4px #000, 0 0 8px #000; animation: floatUp 0.9s forwards;
+}
+.spell-float {
+  position: absolute; font-size: 11px; font-weight: bold; color: #ffcc00;
+  pointer-events: none; z-index: 20; text-shadow: 0 0 6px #000;
+  animation: floatUp 1.3s forwards; white-space: nowrap;
+}
+.aoe-ring {
+  position: absolute; border-radius: 50%; border: 2px solid;
+  pointer-events: none; z-index: 4; animation: aoeExpand 0.6s forwards;
+}
+.projectile {
+  position: absolute; pointer-events: none; z-index: 6;
+  border-radius: 50%; width: 10px; height: 10px;
+}
+
+/* ===== WINNER ===== */
+#winner-banner {
+  display: none; position: fixed; top: 50%; left: 50%;
+  transform: translate(-50%,-50%); background: rgba(0,0,0,0.92);
+  padding: 30px 60px; border-radius: 14px; z-index: 300; text-align: center;
+}
+#winner-banner h1 { font-size: 36px; margin-bottom: 8px; }
+#winner-banner p { font-size: 16px; color: #aaa; margin-bottom: 16px; }
+#winner-banner button {
+  background: #ffcc00; color: #000; border: none; padding: 10px 30px;
+  border-radius: 6px; font-size: 14px; cursor: pointer; font-weight: bold;
+}
+
+@keyframes floatUp {
+  0% { opacity: 1; transform: translateY(0) scale(1); }
+  100% { opacity: 0; transform: translateY(-35px) scale(0.8); }
+}
+@keyframes slideIn {
+  from { opacity: 0; transform: translateX(20px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes aoeExpand {
+  0% { opacity: 0.9; transform: scale(0.2); }
+  100% { opacity: 0; transform: scale(1); }
+}
+</style>
+</head>
+<body>
+
+<div id="hero-select">
+  <h1>Choose Your Hero</h1>
+  <p>WASD = move | Q W E R = select spell | Left-Click = cast | Right-Click / ESC = cancel</p>
+  <div id="hero-grid"></div>
+</div>
+
+<div id="battlefield">
+  <canvas id="bg-canvas"></canvas>
+  <div id="range-indicator"></div>
+  <div id="ground-cursor"></div>
+</div>
+
+<div id="hud">
+  <img id="hud-portrait" src="">
+  <div id="hud-info">
+    <div class="hud-name" id="hud-name"></div>
+    <div class="hud-kills" id="hud-kills">Kills: 0</div>
+  </div>
+  <div id="hud-bars">
+    <div class="hud-bar-bg" id="hud-hp-bg"><div id="hud-hp"></div><span id="hud-hp-text"></span></div>
+    <div class="hud-bar-bg" id="hud-mana-bg"><div id="hud-mana"></div><span id="hud-mana-text"></span></div>
+  </div>
+  <div id="spell-bar"></div>
+  <div id="hud-hint">WASD move<br>QWER spell<br>Click cast<br>RMB cancel</div>
+</div>
+
+<div id="targeting-label"></div>
+<div id="kill-feed"></div>
+
+<div id="team-score">
+  <span class="radiant-score" id="radiant-kills">0</span>
+  <span class="vs">RADIANT vs DIRE</span>
+  <span class="dire-score" id="dire-kills">0</span>
+</div>
+
+<div id="winner-banner">
+  <h1 id="win-title"></h1>
+  <p id="win-sub"></p>
+  <button onclick="location.reload()">Play Again</button>
+</div>
+
+<script>
+// Dota 2 CDN hero portrait URLs
+const HERO_IMGS = {
+  'Juggernaut':       'https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/juggernaut.png',
+  'Pudge':            'https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/pudge.png',
+  'Invoker':          'https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/invoker.png',
+  'Crystal Maiden':   'https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/crystal_maiden.png',
+  'Lina':             'https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/lina.png',
+  'Axe':              'https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/axe.png',
+  'Phantom Assassin': 'https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/phantom_assassin.png',
+  'Zeus':             'https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/zuus.png',
+  'Dazzle':           'https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/dazzle.png',
+  'Tidehunter':       'https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/tidehunter.png'
+};
+
+// ===== HERO DATA with accurate Dota 2 kits =====
+// Spells have: stun (seconds), slow (multiplier 0-1, applied to target speed), dot (damage over time per second for duration)
+const HERO_DATA = [
+  {
+    name: 'Juggernaut', color: '#ff6633', role: 'Carry',
+    hp: 700, maxHp: 700, mana: 250, maxMana: 250, dmg: 55, armor: 3, speed: 2.4, atkRange: 75,
+    spells: [
+      { name: 'Blade Fury', key: 'Q', icon: '🌀', cost: 110, cd: 8, timer: 0, targeting: 'self',
+        type: 'aoe_self', radius: 85, damage: 160, color: '#ff6633',
+        desc: 'Spin in a whirlwind of blades, dealing AoE magic damage. Spell immune during spin.' },
+      { name: 'Healing Ward', key: 'W', icon: '💚', cost: 120, cd: 14, timer: 0, targeting: 'self',
+        type: 'heal_team', amount: 100, radius: 160, color: '#66ff66',
+        desc: 'Summon a healing ward that heals all nearby allies.' },
+      { name: 'Blade Dance', key: 'E', icon: '⚔️', cost: 0, cd: 0, timer: 0, targeting: 'self',
+        type: 'passive_crit', chance: 0.35, multiplier: 1.8, color: '#ffaa33', passive: true,
+        desc: 'PASSIVE: 35% chance to crit for 180% on attacks.' },
+      { name: 'Omnislash', key: 'R', icon: '💫', cost: 200, cd: 22, timer: 0, targeting: 'enemy',
+        type: 'omni', hits: 6, damage: 75, range: 200, color: '#ffcc00',
+        desc: 'Jump between enemies, slashing rapidly. Cannot be targeted during.' }
+    ]
+  },
+  {
+    name: 'Pudge', color: '#558833', role: 'Tank / Disabler',
+    hp: 1050, maxHp: 1050, mana: 240, maxMana: 240, dmg: 66, armor: 4, speed: 1.4, atkRange: 75,
+    spells: [
+      { name: 'Meat Hook', key: 'Q', icon: '🪝', cost: 110, cd: 9, timer: 0, targeting: 'enemy',
+        type: 'hook', damage: 200, range: 300, stun: 0.5, color: '#558833',
+        desc: 'Throw a hook that pulls an enemy to you, dealing damage and briefly stunning.' },
+      { name: 'Rot', key: 'W', icon: '☠️', cost: 0, cd: 4, timer: 0, targeting: 'self',
+        type: 'aoe_self', radius: 80, damage: 100, selfDmg: 40, slow: 0.7, slowDur: 2, color: '#66aa44',
+        desc: 'Decay nearby enemies, dealing damage and slowing. Damages self.' },
+      { name: 'Flesh Heap', key: 'E', icon: '🛡️', cost: 0, cd: 0, timer: 0, targeting: 'self',
+        type: 'passive_armor', amount: 4, color: '#88aa66', passive: true,
+        desc: 'PASSIVE: Permanently grants +4 bonus armor.' },
+      { name: 'Dismember', key: 'R', icon: '🦷', cost: 130, cd: 16, timer: 0, targeting: 'enemy',
+        type: 'dismember', damage: 300, range: 90, stun: 2.5, color: '#884422',
+        desc: 'Chomp an enemy for massive damage and 2.5s stun. Must be in melee range.' }
+    ]
+  },
+  {
+    name: 'Invoker', color: '#3366ff', role: 'Mage',
+    hp: 520, maxHp: 520, mana: 420, maxMana: 420, dmg: 42, armor: 1, speed: 1.9, atkRange: 150,
+    spells: [
+      { name: 'Sun Strike', key: 'Q', icon: '☀️', cost: 100, cd: 7, timer: 0, targeting: 'ground',
+        type: 'aoe_ground', radius: 55, damage: 250, color: '#ffdd00',
+        desc: 'Call a beam of light on target area after a brief delay.' },
+      { name: 'Cold Snap', key: 'W', icon: '❄️', cost: 80, cd: 6, timer: 0, targeting: 'enemy',
+        type: 'cold_snap', damage: 120, range: 180, stun: 1.5, color: '#88ccff',
+        desc: 'Freeze target, stunning for 1.5s and dealing damage.' },
+      { name: 'Tornado', key: 'E', icon: '🌪️', cost: 120, cd: 10, timer: 0, targeting: 'ground',
+        type: 'aoe_ground', radius: 100, damage: 160, stun: 1.0, color: '#66ccff',
+        desc: 'Send a tornado to target area, stunning and damaging enemies.' },
+      { name: 'Chaos Meteor', key: 'R', icon: '☄️', cost: 180, cd: 16, timer: 0, targeting: 'ground',
+        type: 'aoe_ground', radius: 80, damage: 300, color: '#ff8800',
+        desc: 'A massive meteor crashes dealing heavy damage in an area.' }
+    ]
+  },
+  {
+    name: 'Crystal Maiden', color: '#88ccff', role: 'Support',
+    hp: 480, maxHp: 480, mana: 380, maxMana: 380, dmg: 36, armor: 1, speed: 1.4, atkRange: 150,
+    spells: [
+      { name: 'Crystal Nova', key: 'Q', icon: '💎', cost: 100, cd: 6, timer: 0, targeting: 'ground',
+        type: 'aoe_ground', radius: 90, damage: 150, slow: 0.6, slowDur: 3, color: '#aaddff',
+        desc: 'Blast of frost in area, damages and slows enemies.' },
+      { name: 'Frostbite', key: 'W', icon: '🧊', cost: 100, cd: 7, timer: 0, targeting: 'enemy',
+        type: 'frostbite', damage: 200, range: 170, stun: 2.0, color: '#66bbff',
+        desc: 'Encase an enemy in ice for 2s, dealing damage over time.' },
+      { name: 'Arcane Aura', key: 'E', icon: '✨', cost: 0, cd: 0, timer: 0, targeting: 'self',
+        type: 'passive_mana_aura', amount: 8, radius: 300, color: '#4488ff', passive: true,
+        desc: 'PASSIVE: Grants +8 mana/sec to nearby allies.' },
+      { name: 'Freezing Field', key: 'R', icon: '🌨️', cost: 200, cd: 18, timer: 0, targeting: 'self',
+        type: 'aoe_self', radius: 140, damage: 250, slow: 0.5, slowDur: 3, color: '#88ccff',
+        desc: 'Massive ice storm around you, dealing heavy AoE damage and slowing.' }
+    ]
+  },
+  {
+    name: 'Lina', color: '#ff3300', role: 'Nuker',
+    hp: 500, maxHp: 500, mana: 380, maxMana: 380, dmg: 48, armor: 1, speed: 1.9, atkRange: 150,
+    spells: [
+      { name: 'Dragon Slave', key: 'Q', icon: '🐉', cost: 90, cd: 5, timer: 0, targeting: 'ground',
+        type: 'aoe_ground', radius: 80, damage: 200, color: '#ff5500',
+        desc: 'Fire a wave of flame at target area.' },
+      { name: 'Light Strike Array', key: 'W', icon: '🔥', cost: 100, cd: 7, timer: 0, targeting: 'ground',
+        type: 'aoe_ground', radius: 60, damage: 180, stun: 1.6, color: '#ffaa00',
+        desc: 'Stun and damage enemies in an area for 1.6s.' },
+      { name: 'Fiery Soul', key: 'E', icon: '💨', cost: 0, cd: 0, timer: 0, targeting: 'self',
+        type: 'passive_fiery_soul', speedBoost: 0.3, color: '#ff6600', passive: true,
+        desc: 'PASSIVE: Gain move speed after casting a spell.' },
+      { name: 'Laguna Blade', key: 'R', icon: '⚡', cost: 250, cd: 18, timer: 0, targeting: 'enemy',
+        type: 'laguna', damage: 550, range: 200, color: '#ff0066',
+        desc: 'Blast an enemy with a massive bolt of lightning.' }
+    ]
+  },
+  {
+    name: 'Axe', color: '#cc2200', role: 'Initiator / Tank',
+    hp: 900, maxHp: 900, mana: 200, maxMana: 200, dmg: 62, armor: 5, speed: 1.9, atkRange: 75,
+    spells: [
+      { name: 'Berserker\'s Call', key: 'Q', icon: '📢', cost: 80, cd: 8, timer: 0, targeting: 'self',
+        type: 'berserker_call', radius: 80, damage: 40, stun: 2.0, armorBuff: 5, color: '#cc4400',
+        desc: 'Taunt nearby enemies for 2s (stun) and gain bonus armor.' },
+      { name: 'Battle Hunger', key: 'W', icon: '😡', cost: 60, cd: 5, timer: 0, targeting: 'enemy',
+        type: 'dot_single', damage: 30, dotDmg: 25, dotDur: 4, range: 170, slow: 0.8, slowDur: 4, color: '#ff6600',
+        desc: 'Afflict an enemy with hunger, dealing DoT and slowing them.' },
+      { name: 'Counter Helix', key: 'E', icon: '🔄', cost: 0, cd: 0, timer: 0, targeting: 'self',
+        type: 'passive_counter_helix', chance: 0.2, radius: 75, damage: 130, color: '#cc2200', passive: true,
+        desc: 'PASSIVE: 20% chance to spin when attacked, hitting nearby enemies.' },
+      { name: 'Culling Blade', key: 'R', icon: '💀', cost: 100, cd: 14, timer: 0, targeting: 'enemy',
+        type: 'execute', threshold: 0.3, damage: 300, range: 90, color: '#ff0000',
+        desc: 'Execute an enemy below 30% HP instantly. Otherwise deals 300 damage.' }
+    ]
+  },
+  {
+    name: 'Phantom Assassin', color: '#cc88ff', role: 'Carry',
+    hp: 580, maxHp: 580, mana: 220, maxMana: 220, dmg: 58, armor: 3, speed: 2.6, atkRange: 75,
+    spells: [
+      { name: 'Stifling Dagger', key: 'Q', icon: '🗡️', cost: 50, cd: 4, timer: 0, targeting: 'enemy',
+        type: 'projectile', damage: 120, range: 250, slow: 0.6, slowDur: 2, color: '#cc88ff',
+        desc: 'Throw a dagger that damages and slows the target.' },
+      { name: 'Phantom Strike', key: 'W', icon: '💨', cost: 60, cd: 6, timer: 0, targeting: 'enemy',
+        type: 'blink_strike', damage: 90, range: 250, color: '#aa66dd',
+        desc: 'Blink to an enemy and strike them.' },
+      { name: 'Blur', key: 'E', icon: '👻', cost: 0, cd: 0, timer: 0, targeting: 'self',
+        type: 'passive_evasion', chance: 0.4, color: '#ddaaff', passive: true,
+        desc: 'PASSIVE: 40% chance to evade attacks.' },
+      { name: 'Coup de Grace', key: 'R', icon: '☠️', cost: 0, cd: 0, timer: 0, targeting: 'self',
+        type: 'passive_crit', chance: 0.15, multiplier: 4.0, color: '#ff44ff', passive: true,
+        desc: 'PASSIVE: 15% chance for 400% crit on attacks.' }
+    ]
+  },
+  {
+    name: 'Zeus', color: '#ffdd00', role: 'Nuker',
+    hp: 480, maxHp: 480, mana: 400, maxMana: 400, dmg: 44, armor: 1, speed: 1.7, atkRange: 150,
+    spells: [
+      { name: 'Arc Lightning', key: 'Q', icon: '⚡', cost: 55, cd: 3, timer: 0, targeting: 'enemy',
+        type: 'chain', targets: 4, damage: 100, range: 200, color: '#ffee44',
+        desc: 'Lightning bounces between up to 4 enemies.' },
+      { name: 'Lightning Bolt', key: 'W', icon: '🌩️', cost: 100, cd: 6, timer: 0, targeting: 'enemy',
+        type: 'bolt', damage: 250, range: 200, stun: 1.0, color: '#ffdd00',
+        desc: 'Strike an enemy with a lightning bolt, dealing damage and stunning for 1s.' },
+      { name: 'Static Field', key: 'E', icon: '💫', cost: 40, cd: 5, timer: 0, targeting: 'self',
+        type: 'aoe_self', radius: 95, damage: 90, color: '#ddcc00',
+        desc: 'Zap all nearby enemies with static electricity.' },
+      { name: "Thundergod's Wrath", key: 'R', icon: '🔱', cost: 300, cd: 24, timer: 0, targeting: 'self',
+        type: 'global', damage: 280, color: '#ffff00',
+        desc: 'Strike ALL enemy heroes on the map with lightning.' }
+    ]
+  },
+  {
+    name: 'Dazzle', color: '#ff99cc', role: 'Support',
+    hp: 540, maxHp: 540, mana: 340, maxMana: 340, dmg: 40, armor: 2, speed: 1.8, atkRange: 150,
+    spells: [
+      { name: 'Poison Touch', key: 'Q', icon: '🧪', cost: 60, cd: 4, timer: 0, targeting: 'enemy',
+        type: 'dot_single', damage: 40, dotDmg: 30, dotDur: 4, range: 180, slow: 0.7, slowDur: 3, color: '#aa44aa',
+        desc: 'Poison an enemy, dealing DoT and slowing them.' },
+      { name: 'Shallow Grave', key: 'W', icon: '🛡️', cost: 90, cd: 12, timer: 0, targeting: 'ally',
+        type: 'save_ally', duration: 4, range: 200, color: '#ffcc66',
+        desc: 'Protect an ally from death for 4 seconds.' },
+      { name: 'Shadow Wave', key: 'E', icon: '💚', cost: 70, cd: 5, timer: 0, targeting: 'self',
+        type: 'heal_team', amount: 110, radius: 160, color: '#88ff88',
+        desc: 'Heal yourself and nearby allies.' },
+      { name: 'Bad Juju', key: 'R', icon: '💀', cost: 0, cd: 15, timer: 0, targeting: 'self',
+        type: 'aoe_self', radius: 110, damage: 180, armorReduce: 4, color: '#ff66aa',
+        desc: 'Curse nearby enemies, dealing damage and reducing their armor.' }
+    ]
+  },
+  {
+    name: 'Tidehunter', color: '#22aa88', role: 'Initiator / Tank',
+    hp: 950, maxHp: 950, mana: 260, maxMana: 260, dmg: 58, armor: 5, speed: 1.5, atkRange: 75,
+    spells: [
+      { name: 'Gush', key: 'Q', icon: '💦', cost: 70, cd: 5, timer: 0, targeting: 'enemy',
+        type: 'gush', damage: 160, range: 170, slow: 0.6, slowDur: 3, armorReduce: 4, color: '#22ccaa',
+        desc: 'Splash water at an enemy, dealing damage, slowing, and reducing their armor.' },
+      { name: 'Kraken Shell', key: 'W', icon: '🐚', cost: 0, cd: 0, timer: 0, targeting: 'self',
+        type: 'passive_damage_block', amount: 5, color: '#44bbaa', passive: true,
+        desc: 'PASSIVE: Block 5 damage from every attack.' },
+      { name: 'Anchor Smash', key: 'E', icon: '⚓', cost: 50, cd: 4, timer: 0, targeting: 'self',
+        type: 'aoe_self', radius: 80, damage: 140, color: '#228866',
+        desc: 'Smash the ground around you, damaging nearby enemies.' },
+      { name: 'Ravage', key: 'R', icon: '🌊', cost: 200, cd: 22, timer: 0, targeting: 'self',
+        type: 'ravage', radius: 160, damage: 280, stun: 2.2, color: '#22aa88',
+        desc: 'Slam tentacles from the ground, stunning all nearby enemies for 2.2s.' }
+    ]
+  }
+];
+
+// ===== STATE =====
+let heroes = [];
+let playerHero = null;
+let gameOver = false;
+let lastTime = 0;
+let selectedSpellIdx = -1;
+let mouseX = 0, mouseY = 0;
+
+const moveKeys = {};
+const bf = document.getElementById('battlefield');
+const killFeed = document.getElementById('kill-feed');
+const rangeInd = document.getElementById('range-indicator');
+const groundCur = document.getElementById('ground-cursor');
+const targetLabel = document.getElementById('targeting-label');
+
+// ===== INPUT - WASD only for movement, QWER only for spells =====
+// We track movement with keydown/keyup but NEVER fire spells on keydown.
+// Spells use a separate "spell just pressed" tracker.
+
+const spellJustPressed = [false, false, false, false];
+
+window.addEventListener('keydown', e => {
+  const k = e.key.toLowerCase();
+
+  // Movement keys
+  if (['arrowup','arrowdown','arrowleft','arrowright'].includes(k)) { moveKeys[k] = true; return; }
+  if (k === 'w' || k === 'a' || k === 's' || k === 'd') {
+    moveKeys[k] = true;
+    // W is ONLY movement. Spell W uses key '2' or click on HUD.
+    return;
+  }
+
+  if (!playerHero || !playerHero.alive || gameOver) return;
+
+  // Spell keys: Q=0, E=2, R=3. W spell via F key instead (to avoid overlap).
+  // Also support 1,2,3,4 as alternate spell keys.
+  const spellKeyMap = { 'q': 0, 'f': 1, 'e': 2, 'r': 3, '1': 0, '2': 1, '3': 2, '4': 3 };
+  if (spellKeyMap[k] !== undefined) {
+    e.preventDefault();
+    selectSpell(spellKeyMap[k]);
+  }
+
+  if (k === 'escape') cancelTargeting();
+});
+
+window.addEventListener('keyup', e => {
+  const k = e.key.toLowerCase();
+  moveKeys[k] = false;
+});
+
+bf.addEventListener('mousemove', e => {
+  mouseX = e.clientX; mouseY = e.clientY;
+  updateTargetingVisuals();
+});
+
+bf.addEventListener('click', e => {
+  if (selectedSpellIdx < 0 || !playerHero || !playerHero.alive) return;
+  e.preventDefault();
+  attemptCast(e.clientX, e.clientY);
+});
+
+bf.addEventListener('contextmenu', e => { e.preventDefault(); cancelTargeting(); });
+
+// ===== TARGETING =====
+function selectSpell(idx) {
+  if (!playerHero || !playerHero.alive) return;
+  const spell = playerHero.spells[idx];
+  if (!spell || spell.passive) return; // Can't cast passives
+  if (spell.timer > 0 || playerHero.mana < spell.cost) return;
+  if (playerHero.stunTimer > 0) return; // Can't cast while stunned
+
+  if (spell.targeting === 'self') {
+    castSpell(playerHero, spell, null, null);
+    cancelTargeting();
+    return;
+  }
+  if (selectedSpellIdx === idx) { cancelTargeting(); return; }
+  selectedSpellIdx = idx;
+  updateTargetingMode();
+}
+
+function cancelTargeting() {
+  selectedSpellIdx = -1;
+  bf.className = '';
+  rangeInd.style.display = 'none';
+  groundCur.style.display = 'none';
+  targetLabel.style.display = 'none';
+  document.querySelectorAll('.hero-unit').forEach(el => el.classList.remove('clickable', 'target-hover'));
+}
+
+function updateTargetingMode() {
+  if (selectedSpellIdx < 0) return;
+  const spell = playerHero.spells[selectedSpellIdx];
+  targetLabel.style.display = 'block';
+  const keyHint = spell.key === 'W' ? 'F' : spell.key;
+  targetLabel.textContent = `${spell.icon} ${spell.name} [${keyHint}] — ${
+    spell.targeting === 'enemy' ? 'Click an enemy' : spell.targeting === 'ally' ? 'Click an ally' : 'Click target area'}`;
+  bf.className = 'targeting-' + spell.targeting;
+
+  const range = spell.range || spell.radius || 200;
+  rangeInd.style.display = 'block';
+  rangeInd.style.width = range * 2 + 'px';
+  rangeInd.style.height = range * 2 + 'px';
+
+  document.querySelectorAll('.hero-unit').forEach(el => el.classList.remove('clickable'));
+  if (spell.targeting === 'enemy') {
+    heroes.filter(h => h.team !== playerHero.team && h.alive).forEach(h => h.el.classList.add('clickable'));
+  } else if (spell.targeting === 'ally') {
+    heroes.filter(h => h.team === playerHero.team && h.alive && h.id !== playerHero.id).forEach(h => h.el.classList.add('clickable'));
+  }
+  updateTargetingVisuals();
+}
+
+function updateTargetingVisuals() {
+  if (selectedSpellIdx < 0 || !playerHero) return;
+  const spell = playerHero.spells[selectedSpellIdx];
+  const range = spell.range || spell.radius || 200;
+  rangeInd.style.left = (playerHero.x - range) + 'px';
+  rangeInd.style.top = (playerHero.y - range) + 'px';
+
+  if (spell.targeting === 'ground') {
+    const r = spell.radius || 60;
+    groundCur.style.display = 'block';
+    groundCur.style.width = r * 2 + 'px'; groundCur.style.height = r * 2 + 'px';
+    groundCur.style.left = (mouseX - r) + 'px'; groundCur.style.top = (mouseY - r) + 'px';
+    groundCur.style.borderColor = spell.color;
+  } else { groundCur.style.display = 'none'; }
+
+  document.querySelectorAll('.hero-unit.target-hover').forEach(el => el.classList.remove('target-hover'));
+  if (spell.targeting === 'enemy' || spell.targeting === 'ally') {
+    const t = heroUnderMouse();
+    if (t) t.el.classList.add('target-hover');
+  }
+}
+
+function heroUnderMouse() {
+  for (const h of heroes) {
+    if (!h.alive) continue;
+    if (Math.hypot(mouseX - h.x, mouseY - h.y) < 35) return h;
+  }
+  return null;
+}
+
+function attemptCast(cx, cy) {
+  if (selectedSpellIdx < 0 || !playerHero || !playerHero.alive) return;
+  const spell = playerHero.spells[selectedSpellIdx];
+
+  if (spell.targeting === 'enemy') {
+    const t = heroUnderMouse();
+    if (!t || t.team === playerHero.team || !t.alive) return;
+    if (dist(playerHero, t) > (spell.range || 200) + 50) return;
+    castSpell(playerHero, spell, t, null);
+  } else if (spell.targeting === 'ally') {
+    const t = heroUnderMouse();
+    if (!t || t.team !== playerHero.team || t.id === playerHero.id || !t.alive) return;
+    if (dist(playerHero, t) > (spell.range || 200) + 50) return;
+    castSpell(playerHero, spell, t, null);
+  } else if (spell.targeting === 'ground') {
+    castSpell(playerHero, spell, null, { x: cx, y: cy });
+  }
+  cancelTargeting();
+}
+
+// ===== SELECT SCREEN =====
+const heroGrid = document.getElementById('hero-grid');
+HERO_DATA.forEach((h, i) => {
+  const card = document.createElement('div');
+  card.className = 'hero-card';
+  const wKey = h.spells[1] ? 'F' : 'W';
+  card.innerHTML = `
+    <img src="${HERO_IMGS[h.name]}" alt="${h.name}" onerror="this.style.display='none'">
+    <div class="name" style="color:${h.color}">${h.name}</div>
+    <div class="role">${h.role}</div>
+    <div class="spells-preview">${h.spells.map((s,j) => `${j===1?'F':s.key}: ${s.name}`).join('<br>')}</div>
+  `;
+  card.onclick = () => startGame(i);
+  heroGrid.appendChild(card);
+});
+
+// ===== START =====
+function startGame(pickedIdx) {
+  document.getElementById('hero-select').style.display = 'none';
+  bf.style.display = 'block';
+  document.getElementById('hud').style.display = 'flex';
+  document.getElementById('team-score').style.display = 'flex';
+  drawBg();
+  initTeams(pickedIdx);
+  buildSpellBar();
+  lastTime = 0;
+  requestAnimationFrame(gameLoop);
+}
+
+function drawBg() {
+  const c = document.getElementById('bg-canvas');
+  c.width = window.innerWidth; c.height = window.innerHeight;
+  const ctx = c.getContext('2d');
+  const grad = ctx.createLinearGradient(0,0,c.width,0);
+  grad.addColorStop(0,'#0d1a0d'); grad.addColorStop(0.45,'#0a1a0a');
+  grad.addColorStop(0.55,'#1a0a0a'); grad.addColorStop(1,'#1a0d0d');
+  ctx.fillStyle = grad; ctx.fillRect(0,0,c.width,c.height);
+  ctx.strokeStyle = '#333'; ctx.lineWidth = 1; ctx.setLineDash([8,8]);
+  ctx.beginPath(); ctx.moveTo(c.width/2,0); ctx.lineTo(c.width/2,c.height); ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.font = 'bold 14px sans-serif';
+  ctx.fillStyle = '#2ecc4044'; ctx.fillText('RADIANT', 20, 30);
+  ctx.fillStyle = '#ff444444'; ctx.fillText('DIRE', c.width-60, 30);
+}
+
+function initTeams(pickedIdx) {
+  heroes = [];
+  bf.querySelectorAll('.hero-unit').forEach(e => e.remove());
+  const avail = HERO_DATA.map((_,i) => i);
+  avail.splice(pickedIdx, 1);
+  shuffle(avail);
+  const radiant = [pickedIdx, ...avail.splice(0,4)];
+  const dire = avail.splice(0,5);
+  const W = window.innerWidth, H = window.innerHeight - 90;
+
+  radiant.forEach((hi, slot) => {
+    const h = makeHero(hi, 'radiant', hi === pickedIdx);
+    h.x = 80 + Math.random() * (W * 0.18);
+    h.y = 60 + (slot / 5) * (H - 100) + Math.random() * 40;
+    heroes.push(h);
+    if (hi === pickedIdx) playerHero = h;
+  });
+  dire.forEach((hi, slot) => {
+    const h = makeHero(hi, 'dire', false);
+    h.x = W * 0.78 + Math.random() * (W * 0.18);
+    h.y = 60 + (slot / 5) * (H - 100) + Math.random() * 40;
+    heroes.push(h);
+  });
+}
+
+function makeHero(dataIdx, team, isPlayer) {
+  const d = HERO_DATA[dataIdx];
+  const h = {
+    ...JSON.parse(JSON.stringify(d)),
+    dataIdx, team, isPlayer,
+    id: Math.random(), alive: true, kills: 0, attackTimer: 0,
+    buffArmor: 0, buffArmorTimer: 0,
+    buffSpeed: 0, buffSpeedTimer: 0,
+    armorDebuff: 0, armorDebuffTimer: 0,
+    slowFactor: 1, slowTimer: 0,
+    stunTimer: 0,
+    shielded: false, shieldTimer: 0,
+    dotDmg: 0, dotTimer: 0, dotAttacker: null,
+    damageBlock: 0, evasionChance: 0,
+    critChance: 0, critMultiplier: 1,
+    helixChance: 0, helixRadius: 0, helixDamage: 0,
+    x: 0, y: 0
+  };
+  h.spells = d.spells.map(s => ({ ...s, timer: 0 }));
+
+  // Ensure HP/mana start at max
+  h.hp = h.maxHp;
+  h.mana = h.maxMana;
+
+  // Apply passive bonuses at init
+  for (const s of h.spells) {
+    if (s.type === 'passive_armor') h.armor += s.amount;
+    if (s.type === 'passive_damage_block') h.damageBlock = s.amount;
+    if (s.type === 'passive_evasion') h.evasionChance = s.chance;
+    if (s.type === 'passive_crit') { h.critChance = (h.critChance || 0) + s.chance; h.critMultiplier = s.multiplier; }
+    if (s.type === 'passive_counter_helix') { h.helixChance = s.chance; h.helixRadius = s.radius; h.helixDamage = s.damage; }
+  }
+
+  const sz = isPlayer ? 60 : 52;
+  const el = document.createElement('div');
+  el.className = `hero-unit ${team}${isPlayer ? ' player-hero' : ''}`;
+  el.style.background = 'transparent';
+  el.innerHTML = `
+    <div class="hp-bg"><div class="hp-fill" style="width:100%"></div></div>
+    <div class="mana-bg"><div class="mana-fill" style="width:100%"></div></div>
+    <img src="${HERO_IMGS[d.name]}" alt="${d.name}" onerror="this.textContent='${d.name[0]}'">
+    <div class="hero-label" style="color:${d.color}">${d.name}</div>
+  `;
+
+  el.addEventListener('click', e => {
+    if (selectedSpellIdx < 0 || !playerHero || !playerHero.alive) return;
+    e.stopPropagation();
+    const spell = playerHero.spells[selectedSpellIdx];
+    const range = spell.range || 200;
+    if (spell.targeting === 'enemy' && team !== playerHero.team && h.alive && dist(playerHero, h) <= range + 50) {
+      castSpell(playerHero, spell, h, null);
+      cancelTargeting();
+    } else if (spell.targeting === 'ally' && team === playerHero.team && h.id !== playerHero.id && h.alive && dist(playerHero, h) <= range + 50) {
+      castSpell(playerHero, spell, h, null);
+      cancelTargeting();
+    }
+  });
+
+  bf.appendChild(el);
+  h.el = el; h.sz = sz;
+  return h;
+}
+
+function shuffle(a) { for (let i = a.length-1; i > 0; i--) { const j = Math.floor(Math.random()*(i+1)); [a[i],a[j]] = [a[j],a[i]]; } }
+
+function buildSpellBar() {
+  const bar = document.getElementById('spell-bar');
+  bar.innerHTML = '';
+  playerHero.spells.forEach((s, i) => {
+    const slot = document.createElement('div');
+    slot.className = 'spell-slot';
+    slot.id = `spell-${i}`;
+    const keyLabel = i === 1 ? 'F' : s.key;
+    slot.title = `${s.name}\n${s.desc}\nMana: ${s.cost} | CD: ${s.cd}s | Target: ${s.targeting}`;
+    slot.innerHTML = `
+      <span class="key">${keyLabel}</span>
+      <span class="spell-icon">${s.icon}</span>
+      <span class="spell-name">${s.name}</span>
+      <span class="mana-cost">${s.cost > 0 ? s.cost : ''}</span>
+      <span class="target-type">${s.targeting}</span>
+    `;
+    slot.addEventListener('click', () => selectSpell(i));
+    bar.appendChild(slot);
+  });
+}
+
+// ===== HELPERS =====
+function dist(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
+function clamp(h) {
+  h.x = Math.max(35, Math.min(window.innerWidth - 35, h.x));
+  h.y = Math.max(35, Math.min(window.innerHeight - 125, h.y));
+}
+function enemiesOf(h) { return heroes.filter(e => e.team !== h.team && e.alive); }
+function alliesOf(h) { return heroes.filter(a => a.team === h.team && a.alive && a.id !== h.id); }
+function closestEnemy(h) {
+  let best = null, bestD = Infinity;
+  for (const e of heroes) {
+    if (e.team === h.team || !e.alive) continue;
+    const d = dist(h, e);
+    if (d < bestD) { bestD = d; best = e; }
+  }
+  return best;
+}
+function lowestHpAlly(hero, radius) {
+  let best = null, bestRatio = Infinity;
+  for (const a of heroes) {
+    if (a.team !== hero.team || !a.alive || a.id === hero.id) continue;
+    if (radius && dist(hero, a) > radius) continue;
+    const r = a.hp / a.maxHp;
+    if (r < bestRatio) { bestRatio = r; best = a; }
+  }
+  return best;
+}
+
+function getEffectiveArmor(h) {
+  return Math.max(0, h.armor + h.buffArmor - h.armorDebuff);
+}
+
+// ===== VFX =====
+function showDmg(x, y, amt, isHeal) {
+  const el = document.createElement('div');
+  el.className = 'dmg-float';
+  el.style.left = x + 'px'; el.style.top = y + 'px';
+  el.style.fontSize = (amt > 200 ? 18 : 13) + 'px';
+  el.style.color = isHeal ? '#44ff66' : '#ff4444';
+  el.textContent = isHeal ? `+${Math.round(amt)}` : `-${Math.round(amt)}`;
+  bf.appendChild(el); setTimeout(() => el.remove(), 900);
+}
+function showSpellLabel(x, y, name) {
+  const el = document.createElement('div');
+  el.className = 'spell-float';
+  el.style.left = x + 'px'; el.style.top = y + 'px';
+  el.textContent = name;
+  bf.appendChild(el); setTimeout(() => el.remove(), 1300);
+}
+function showAoe(x, y, radius, color) {
+  const el = document.createElement('div');
+  el.className = 'aoe-ring';
+  el.style.left = (x-radius)+'px'; el.style.top = (y-radius)+'px';
+  el.style.width = radius*2+'px'; el.style.height = radius*2+'px';
+  el.style.borderColor = color;
+  el.style.boxShadow = `0 0 20px ${color}66, inset 0 0 15px ${color}33`;
+  bf.appendChild(el); setTimeout(() => el.remove(), 600);
+}
+function fireProjClean(from, to, color, cb) {
+  const el = document.createElement('div');
+  el.className = 'projectile';
+  el.style.background = `radial-gradient(circle, ${color}, transparent)`;
+  el.style.boxShadow = `0 0 8px ${color}`;
+  el.style.left = from.x+'px'; el.style.top = from.y+'px';
+  bf.appendChild(el);
+  const dx = to.x-from.x, dy = to.y-from.y;
+  const dur = Math.max(80, Math.hypot(dx,dy)/500*1000);
+  let start = null;
+  function anim(ts) {
+    if (!start) start = ts;
+    const p = Math.min(1,(ts-start)/dur);
+    el.style.left = (from.x+dx*p-5)+'px'; el.style.top = (from.y+dy*p-5)+'px';
+    if (p < 1) requestAnimationFrame(anim);
+    else { el.remove(); if (cb) cb(); }
+  }
+  requestAnimationFrame(anim);
+}
+
+// ===== APPLY EFFECTS =====
+function applyStun(target, duration) {
+  target.stunTimer = Math.max(target.stunTimer, duration);
+  target.el.classList.add('stunned');
+  // Add stun indicator
+  if (!target.el.querySelector('.stun-indicator')) {
+    const si = document.createElement('div');
+    si.className = 'stun-indicator';
+    si.textContent = '💫';
+    target.el.appendChild(si);
+  }
+}
+
+function applySlow(target, factor, duration) {
+  target.slowFactor = Math.min(target.slowFactor, factor);
+  target.slowTimer = Math.max(target.slowTimer, duration);
+}
+
+function applyDot(target, attacker, dmgPerSec, duration) {
+  target.dotDmg = dmgPerSec;
+  target.dotTimer = duration;
+  target.dotAttacker = attacker;
+}
+
+function applyArmorReduce(target, amount, duration) {
+  target.armorDebuff = Math.max(target.armorDebuff, amount);
+  target.armorDebuffTimer = Math.max(target.armorDebuffTimer, duration);
+}
+
+// ===== DAMAGE / HEAL =====
+// isAutoAttack: true for basic attacks (passives like evasion/crit apply)
+function dealDamage(attacker, target, amount, spellName, isAutoAttack) {
+  if (!target.alive) return;
+
+  // Evasion check (only on auto attacks)
+  if (isAutoAttack && target.evasionChance && Math.random() < target.evasionChance) {
+    showSpellLabel(target.x, target.y - 40, 'MISS');
+    return;
+  }
+
+  // Passive crit on auto attacks
+  if (isAutoAttack && attacker.critChance && Math.random() < attacker.critChance) {
+    amount *= attacker.critMultiplier;
+    showSpellLabel(attacker.x, attacker.y - 40, 'CRIT!');
+  }
+
+  const armor = getEffectiveArmor(target);
+  let reduced = Math.max(5, amount - armor * 3);
+
+  // Damage block (Kraken Shell)
+  if (target.damageBlock) {
+    reduced = Math.max(1, reduced - target.damageBlock);
+  }
+
+  if (target.shielded && target.hp - reduced <= 0) {
+    target.hp = 1; showDmg(target.x, target.y - 25, 0, false); return;
+  }
+
+  target.hp -= reduced;
+  showDmg(target.x, target.y - 25, reduced, false);
+  if (spellName) showSpellLabel(attacker.x, attacker.y - 40, spellName);
+
+  // Counter Helix trigger (Axe passive - when attacked)
+  if (isAutoAttack && target.helixChance && Math.random() < target.helixChance && target.alive) {
+    showAoe(target.x, target.y, target.helixRadius, '#cc2200');
+    showSpellLabel(target.x, target.y - 40, 'Counter Helix');
+    for (const e of enemiesOf(target)) {
+      if (dist(target, e) <= target.helixRadius) {
+        const hArmor = getEffectiveArmor(e);
+        const hReduced = Math.max(5, target.helixDamage - hArmor * 3);
+        e.hp -= hReduced;
+        showDmg(e.x, e.y - 25, hReduced, false);
+        if (e.hp <= 0 && e.alive) {
+          e.hp = 0; e.alive = false; e.el.classList.add('dead-unit');
+          target.kills++; addKill(target, e, 'Counter Helix');
+        }
+      }
+    }
+  }
+
+  if (target.hp <= 0) {
+    target.hp = 0; target.alive = false;
+    target.el.classList.add('dead-unit');
+    target.el.classList.remove('clickable', 'stunned', 'shielded');
+    const si = target.el.querySelector('.stun-indicator');
+    if (si) si.remove();
+    attacker.kills++;
+    addKill(attacker, target, spellName);
+  }
+}
+
+function healUnit(h, amount) {
+  const healed = Math.min(amount, h.maxHp - h.hp);
+  h.hp += healed;
+  if (healed > 0) showDmg(h.x, h.y - 25, healed, true);
+}
+
+function addKill(killer, victim, spell) {
+  const el = document.createElement('div');
+  el.className = 'kill-msg';
+  el.innerHTML = `<span style="color:${killer.color}">${killer.name}</span> → <span style="color:${victim.color}">${victim.name}</span>${spell ? ' ('+spell+')' : ''}`;
+  killFeed.prepend(el);
+  if (killFeed.children.length > 12) killFeed.lastChild.remove();
+}
+
+// ===== CAST SPELL =====
+function castSpell(hero, spell, target, groundPos) {
+  if (spell.timer > 0 || hero.mana < spell.cost || !hero.alive) return false;
+  if (hero.stunTimer > 0) return false;
+  if (spell.passive) return false; // Can't manually cast passives
+  spell.timer = spell.cd;
+  hero.mana -= spell.cost;
+
+  // Fiery Soul passive: gain speed after casting any spell
+  for (const s of hero.spells) {
+    if (s.type === 'passive_fiery_soul') {
+      hero.buffSpeed = Math.min(hero.buffSpeed + s.speedBoost, 2.0);
+      hero.buffSpeedTimer = 4;
+    }
+  }
+
+  switch (spell.type) {
+    case 'aoe_self':
+    case 'ravage':
+    case 'berserker_call': {
+      showAoe(hero.x, hero.y, spell.radius, spell.color);
+      showSpellLabel(hero.x, hero.y - 40, spell.name);
+      for (const e of enemiesOf(hero)) {
+        if (dist(hero, e) <= spell.radius) {
+          dealDamage(hero, e, spell.damage, null);
+          if (spell.stun) applyStun(e, spell.stun);
+          if (spell.slow) applySlow(e, spell.slow, spell.slowDur || 2);
+          if (spell.armorReduce) applyArmorReduce(e, spell.armorReduce, 5);
+        }
+      }
+      if (spell.selfDmg) {
+        hero.hp -= spell.selfDmg;
+        showDmg(hero.x, hero.y - 25, spell.selfDmg, false);
+        if (hero.hp <= 0) { hero.hp = 0; hero.alive = false; hero.el.classList.add('dead-unit'); }
+      }
+      if (spell.armorBuff) { hero.buffArmor = spell.armorBuff; hero.buffArmorTimer = spell.stun || 3; }
+      break;
+    }
+
+    case 'aoe_ground': {
+      const cx = groundPos ? groundPos.x : (target ? target.x : hero.x);
+      const cy = groundPos ? groundPos.y : (target ? target.y : hero.y);
+      showAoe(cx, cy, spell.radius, spell.color);
+      showSpellLabel(hero.x, hero.y - 40, spell.name);
+      for (const e of enemiesOf(hero)) {
+        if (dist({x:cx,y:cy}, e) <= spell.radius) {
+          dealDamage(hero, e, spell.damage, null);
+          if (spell.stun) applyStun(e, spell.stun);
+          if (spell.slow) applySlow(e, spell.slow, spell.slowDur || 2);
+        }
+      }
+      break;
+    }
+
+    case 'single':
+    case 'projectile':
+    case 'laguna': {
+      if (!target || !target.alive) return false;
+      fireProjClean(hero, target, spell.color, () => {
+        if (target.alive) {
+          dealDamage(hero, target, spell.damage, spell.name);
+          if (spell.stun) applyStun(target, spell.stun);
+          if (spell.slow) applySlow(target, spell.slow, spell.slowDur || 2);
+        }
+      });
+      break;
+    }
+
+    case 'bolt': {
+      // Zeus Lightning Bolt - stun + damage
+      if (!target || !target.alive) return false;
+      showSpellLabel(hero.x, hero.y - 40, spell.name);
+      showAoe(target.x, target.y, 30, spell.color);
+      dealDamage(hero, target, spell.damage, null);
+      if (spell.stun) applyStun(target, spell.stun);
+      break;
+    }
+
+    case 'cold_snap':
+    case 'frostbite': {
+      if (!target || !target.alive) return false;
+      fireProjClean(hero, target, spell.color, () => {
+        if (target.alive) {
+          dealDamage(hero, target, spell.damage, spell.name);
+          if (spell.stun) applyStun(target, spell.stun);
+        }
+      });
+      break;
+    }
+
+    case 'hook': {
+      if (!target || !target.alive) return false;
+      showSpellLabel(hero.x, hero.y - 40, spell.name);
+      fireProjClean(hero, target, spell.color, () => {
+        if (target.alive) {
+          dealDamage(hero, target, spell.damage, null);
+          target.x = hero.x + (Math.random()-0.5)*30;
+          target.y = hero.y + (Math.random()-0.5)*30;
+          if (spell.stun) applyStun(target, spell.stun);
+        }
+      });
+      break;
+    }
+
+    case 'dismember': {
+      if (!target || !target.alive) return false;
+      if (dist(hero, target) > (spell.range || 90) + 20) return false;
+      showSpellLabel(hero.x, hero.y - 40, spell.name);
+      showAoe(target.x, target.y, 30, spell.color);
+      dealDamage(hero, target, spell.damage, null);
+      if (spell.stun) applyStun(target, spell.stun);
+      break;
+    }
+
+    case 'gush': {
+      if (!target || !target.alive) return false;
+      fireProjClean(hero, target, spell.color, () => {
+        if (target.alive) {
+          dealDamage(hero, target, spell.damage, spell.name);
+          if (spell.slow) applySlow(target, spell.slow, spell.slowDur || 3);
+          if (spell.armorReduce) applyArmorReduce(target, spell.armorReduce, 4);
+        }
+      });
+      break;
+    }
+
+    case 'dot_single': {
+      if (!target || !target.alive) return false;
+      fireProjClean(hero, target, spell.color, () => {
+        if (target.alive) {
+          dealDamage(hero, target, spell.damage, spell.name);
+          if (spell.dotDmg && spell.dotDur) applyDot(target, hero, spell.dotDmg, spell.dotDur);
+          if (spell.slow) applySlow(target, spell.slow, spell.slowDur || 3);
+        }
+      });
+      break;
+    }
+
+    case 'crit': {
+      if (!target || !target.alive) return false;
+      if (dist(hero, target) > (spell.range || 90) + 20) return false;
+      const critDmg = hero.dmg * spell.multiplier;
+      dealDamage(hero, target, critDmg, spell.name);
+      break;
+    }
+
+    case 'omni': {
+      if (!target || !target.alive) return false;
+      showSpellLabel(hero.x, hero.y - 40, spell.name);
+      let hits = spell.hits;
+      const doHit = () => {
+        if (hits <= 0 || !hero.alive) return;
+        const enemies = enemiesOf(hero);
+        if (!enemies.length) return;
+        const t = enemies[Math.floor(Math.random() * enemies.length)];
+        hero.x = t.x + (Math.random()-0.5)*25;
+        hero.y = t.y + (Math.random()-0.5)*25;
+        dealDamage(hero, t, spell.damage, null);
+        hits--;
+        setTimeout(doHit, 180);
+      };
+      doHit();
+      break;
+    }
+
+    case 'execute': {
+      if (!target || !target.alive) return false;
+      if (dist(hero, target) > (spell.range || 90) + 20) return false;
+      const kill = target.hp / target.maxHp <= spell.threshold;
+      showSpellLabel(hero.x, hero.y - 40, spell.name);
+      if (kill) {
+        showAoe(target.x, target.y, 50, '#ff0000');
+        dealDamage(hero, target, 9999, null);
+      } else {
+        fireProjClean(hero, target, spell.color, () => {
+          if (target.alive) dealDamage(hero, target, spell.damage, null);
+        });
+      }
+      break;
+    }
+
+    case 'chain': {
+      if (!target || !target.alive) return false;
+      showSpellLabel(hero.x, hero.y - 40, spell.name);
+      const targets = [target]; let cur = target;
+      for (let i = 1; i < spell.targets; i++) {
+        let next = null, minD = Infinity;
+        for (const e of enemiesOf(hero)) {
+          if (targets.includes(e)) continue;
+          const d = dist(cur, e);
+          if (d < minD) { minD = d; next = e; }
+        }
+        if (next) { targets.push(next); cur = next; }
+      }
+      targets.forEach((t, i) => {
+        setTimeout(() => {
+          showAoe(t.x, t.y, 25, spell.color);
+          if (t.alive) dealDamage(hero, t, spell.damage, null);
+        }, i * 120);
+      });
+      break;
+    }
+
+    case 'global': {
+      showSpellLabel(hero.x, hero.y - 40, spell.name);
+      for (const e of enemiesOf(hero)) {
+        setTimeout(() => {
+          showAoe(e.x, e.y, 40, spell.color);
+          if (e.alive) dealDamage(hero, e, spell.damage, null);
+        }, Math.random() * 500);
+      }
+      break;
+    }
+
+    case 'heal_team': {
+      showSpellLabel(hero.x, hero.y - 40, spell.name);
+      showAoe(hero.x, hero.y, spell.radius, spell.color);
+      healUnit(hero, spell.amount);
+      for (const a of alliesOf(hero)) {
+        if (dist(hero, a) <= spell.radius) healUnit(a, spell.amount);
+      }
+      break;
+    }
+
+    case 'mana_team': {
+      showSpellLabel(hero.x, hero.y - 40, spell.name);
+      showAoe(hero.x, hero.y, spell.radius, spell.color);
+      hero.mana = Math.min(hero.maxMana, hero.mana + spell.amount);
+      for (const a of alliesOf(hero)) {
+        if (dist(hero, a) <= spell.radius) a.mana = Math.min(a.maxMana, a.mana + spell.amount);
+      }
+      break;
+    }
+
+    case 'buff_armor': {
+      showSpellLabel(hero.x, hero.y - 40, spell.name);
+      showAoe(hero.x, hero.y, 40, spell.color);
+      hero.buffArmor = spell.amount; hero.buffArmorTimer = spell.duration;
+      break;
+    }
+
+    case 'buff_speed': {
+      showSpellLabel(hero.x, hero.y - 40, spell.name);
+      hero.buffSpeed = spell.amount; hero.buffSpeedTimer = spell.duration;
+      break;
+    }
+
+    case 'blink_strike': {
+      if (!target || !target.alive) return false;
+      showSpellLabel(hero.x, hero.y - 40, spell.name);
+      hero.x = target.x + (hero.x < target.x ? -40 : 40);
+      hero.y = target.y;
+      clamp(hero);
+      dealDamage(hero, target, spell.damage, null);
+      break;
+    }
+
+    case 'save_ally': {
+      if (!target || !target.alive || target.team !== hero.team) {
+        target = lowestHpAlly(hero, spell.range || 200);
+        if (!target) return false;
+      }
+      showSpellLabel(hero.x, hero.y - 40, spell.name);
+      showAoe(target.x, target.y, 35, spell.color);
+      target.shielded = true; target.shieldTimer = spell.duration;
+      target.el.classList.add('shielded');
+      break;
+    }
+  }
+  return true;
+}
+
+// ===== AI =====
+function aiUpdate(hero, dt) {
+  if (hero.stunTimer > 0) return; // Stunned, can't act
+
+  const target = closestEnemy(hero);
+  if (!target) return;
+  const d = dist(hero, target);
+
+  // Try spells
+  for (let i = hero.spells.length - 1; i >= 0; i--) {
+    const s = hero.spells[i];
+    if (s.passive) continue; // Skip passives - they trigger automatically
+    if (s.timer > 0 || hero.mana < s.cost) continue;
+
+    if (s.type === 'heal_team') {
+      if (!(alliesOf(hero).some(a => a.hp/a.maxHp < 0.55) || hero.hp/hero.maxHp < 0.55)) continue;
+    }
+    if (s.type === 'save_ally') {
+      if (!alliesOf(hero).some(a => a.hp/a.maxHp < 0.2)) continue;
+    }
+    if (s.type === 'mana_team') {
+      if (!(alliesOf(hero).some(a => a.mana/a.maxMana < 0.25) || hero.mana/hero.maxMana < 0.25)) continue;
+    }
+    if (s.type === 'global' && enemiesOf(hero).length < 3) continue;
+    if ((s.type === 'buff_armor' || s.type === 'buff_speed') && d > 200) continue;
+    if (s.type === 'execute' && target.hp/target.maxHp > 0.35 && Math.random() > 0.3) continue;
+
+    const range = s.range || s.radius || 200;
+    if (['single','projectile','hook','crit','execute','blink_strike','chain','bolt',
+         'cold_snap','frostbite','dismember','dot_single','laguna','gush'].includes(s.type)) {
+      if (d > range + 40) continue;
+    }
+
+    let gp = null;
+    if (s.targeting === 'ground') gp = { x: target.x, y: target.y };
+    if (castSpell(hero, s, target, gp)) break;
+  }
+
+  // Movement
+  const spd = (hero.speed + hero.buffSpeed) * hero.slowFactor * 60 * dt;
+  if (d > 90) {
+    const angle = Math.atan2(target.y-hero.y, target.x-hero.x) + (Math.random()-0.5)*0.4;
+    hero.x += Math.cos(angle)*spd; hero.y += Math.sin(angle)*spd;
+  } else if (d < 50) {
+    const angle = Math.atan2(hero.y-target.y, hero.x-target.x);
+    hero.x += Math.cos(angle)*spd*0.5; hero.y += Math.sin(angle)*spd*0.5;
+  }
+  clamp(hero);
+
+  if (d <= hero.atkRange + 20 && hero.attackTimer <= 0) {
+    hero.attackTimer = 1.1;
+    dealDamage(hero, target, hero.dmg, null, true);
+  }
+}
+
+// ===== PLAYER =====
+function handlePlayer(dt) {
+  if (!playerHero || !playerHero.alive) return;
+  if (playerHero.stunTimer > 0) return; // Can't move while stunned
+
+  const spd = (playerHero.speed + playerHero.buffSpeed) * playerHero.slowFactor * 70 * dt;
+  if (moveKeys['w'] || moveKeys['arrowup']) playerHero.y -= spd;
+  if (moveKeys['s'] || moveKeys['arrowdown']) playerHero.y += spd;
+  if (moveKeys['a'] || moveKeys['arrowleft']) playerHero.x -= spd;
+  if (moveKeys['d'] || moveKeys['arrowright']) playerHero.x += spd;
+  clamp(playerHero);
+
+  // Auto attack
+  if (playerHero.stunTimer <= 0) {
+    const t = closestEnemy(playerHero);
+    if (t && dist(playerHero, t) <= playerHero.atkRange + 20 && playerHero.attackTimer <= 0) {
+      playerHero.attackTimer = 1.0;
+      dealDamage(playerHero, t, playerHero.dmg, null, true);
+    }
+  }
+}
+
+// ===== MAIN UPDATE =====
+function update(dt) {
+  for (const h of heroes) {
+    if (!h.alive) continue;
+
+    // Regen
+    h.mana = Math.min(h.maxMana, h.mana + 5 * dt);
+    h.hp = Math.min(h.maxHp, h.hp + 2 * dt);
+
+    // Passive: Arcane Aura (CM) - bonus mana regen to nearby allies
+    for (const s of h.spells) {
+      if (s.type === 'passive_mana_aura') {
+        for (const a of alliesOf(h)) {
+          if (dist(h, a) <= s.radius) a.mana = Math.min(a.maxMana, a.mana + s.amount * dt);
+        }
+        h.mana = Math.min(h.maxMana, h.mana + s.amount * dt);
+      }
+    }
+
+    // Cooldowns
+    for (const s of h.spells) { if (s.timer > 0) s.timer -= dt; }
+    if (h.attackTimer > 0) h.attackTimer -= dt;
+
+    // Buff timers
+    if (h.buffArmorTimer > 0) { h.buffArmorTimer -= dt; if (h.buffArmorTimer <= 0) h.buffArmor = 0; }
+    if (h.buffSpeedTimer > 0) { h.buffSpeedTimer -= dt; if (h.buffSpeedTimer <= 0) h.buffSpeed = 0; }
+    if (h.armorDebuffTimer > 0) { h.armorDebuffTimer -= dt; if (h.armorDebuffTimer <= 0) h.armorDebuff = 0; }
+
+    // Slow
+    if (h.slowTimer > 0) { h.slowTimer -= dt; if (h.slowTimer <= 0) h.slowFactor = 1; }
+
+    // Stun
+    if (h.stunTimer > 0) {
+      h.stunTimer -= dt;
+      if (h.stunTimer <= 0) {
+        h.el.classList.remove('stunned');
+        const si = h.el.querySelector('.stun-indicator');
+        if (si) si.remove();
+      }
+    }
+
+    // Shield
+    if (h.shieldTimer > 0) { h.shieldTimer -= dt; if (h.shieldTimer <= 0) { h.shielded = false; h.el.classList.remove('shielded'); } }
+
+    // DoT
+    if (h.dotTimer > 0 && h.dotDmg > 0) {
+      h.dotTimer -= dt;
+      h.hp -= h.dotDmg * dt;
+      if (h.hp <= 0 && h.alive) {
+        if (h.shielded) { h.hp = 1; }
+        else {
+          h.hp = 0; h.alive = false; h.el.classList.add('dead-unit');
+          if (h.dotAttacker) { h.dotAttacker.kills++; addKill(h.dotAttacker, h, 'DoT'); }
+        }
+      }
+      if (h.dotTimer <= 0) { h.dotDmg = 0; h.dotAttacker = null; }
+    }
+
+    // AI
+    if (!h.isPlayer) aiUpdate(h, dt);
+
+    // Render
+    const sz = h.sz || 52;
+    h.el.style.left = (h.x - sz/2)+'px'; h.el.style.top = (h.y - sz/2)+'px';
+    h.el.querySelector('.hp-fill').style.width = (h.hp/h.maxHp*100)+'%';
+    h.el.querySelector('.mana-fill').style.width = (h.mana/h.maxMana*100)+'%';
+    const hpPct = h.hp / h.maxHp;
+    h.el.querySelector('.hp-fill').style.background =
+      hpPct > 0.5 ? (h.team === 'dire' ? '#ff4444' : '#2ecc40') : hpPct > 0.25 ? '#ffaa00' : '#ff2222';
+  }
+
+  handlePlayer(dt);
+  updateHud();
+  updateScore();
+  checkWin();
+}
+
+function updateHud() {
+  if (!playerHero) return;
+  const h = playerHero;
+  document.getElementById('hud-portrait').src = HERO_IMGS[h.name];
+  document.getElementById('hud-name').textContent = h.name;
+  document.getElementById('hud-name').style.color = h.color;
+  document.getElementById('hud-kills').textContent = `Kills: ${h.kills}`;
+  document.getElementById('hud-hp').style.width = (h.hp/h.maxHp*100)+'%';
+  document.getElementById('hud-hp-text').textContent = `${Math.round(h.hp)} / ${h.maxHp}`;
+  document.getElementById('hud-mana').style.width = (h.mana/h.maxMana*100)+'%';
+  document.getElementById('hud-mana-text').textContent = `${Math.round(h.mana)} / ${h.maxMana}`;
+
+  if (!h.alive) { document.getElementById('hud-hp').style.width = '0%'; document.getElementById('hud-hp-text').textContent = 'DEAD'; }
+
+  h.spells.forEach((s, i) => {
+    const slot = document.getElementById(`spell-${i}`);
+    if (!slot) return;
+    const onCd = s.timer > 0, noMana = h.mana < s.cost, isSel = selectedSpellIdx === i;
+    if (s.passive) {
+      slot.className = 'spell-slot passive-slot';
+    } else {
+      slot.className = 'spell-slot' + (isSel ? ' selected' : (!onCd && !noMana ? ' ready' : noMana && !onCd ? ' no-mana' : ''));
+    }
+    let cd = slot.querySelector('.cd-overlay');
+    if (onCd) {
+      if (!cd) { cd = document.createElement('div'); cd.className = 'cd-overlay'; slot.appendChild(cd); }
+      cd.textContent = Math.ceil(s.timer);
+    } else if (cd) cd.remove();
+  });
+}
+
+function updateScore() {
+  document.getElementById('radiant-kills').textContent = heroes.filter(h => h.team === 'radiant').reduce((s,h) => s+h.kills, 0);
+  document.getElementById('dire-kills').textContent = heroes.filter(h => h.team === 'dire').reduce((s,h) => s+h.kills, 0);
+}
+
+function checkWin() {
+  const rA = heroes.filter(h => h.team === 'radiant' && h.alive).length;
+  const dA = heroes.filter(h => h.team === 'dire' && h.alive).length;
+  if (rA === 0 || dA === 0) {
+    gameOver = true; cancelTargeting();
+    document.getElementById('winner-banner').style.display = 'block';
+    const t = document.getElementById('win-title'), s = document.getElementById('win-sub');
+    if (rA > 0) {
+      t.textContent = 'RADIANT VICTORY'; t.style.color = '#2ecc40';
+      s.textContent = playerHero.alive ? `You survived with ${Math.round(playerHero.hp)} HP and ${playerHero.kills} kills!` : `Your team won! You got ${playerHero.kills} kills.`;
+    } else if (dA > 0) {
+      t.textContent = 'DIRE VICTORY'; t.style.color = '#ff4444';
+      s.textContent = `Defeated... You got ${playerHero.kills} kills.`;
+    } else { t.textContent = 'DRAW'; t.style.color = '#888'; s.textContent = 'Everyone died...'; }
+  }
+}
+
+function gameLoop(ts) {
+  if (!lastTime) lastTime = ts;
+  const dt = Math.min(0.08, (ts - lastTime) / 1000);
+  lastTime = ts;
+  if (!gameOver) update(dt);
+  requestAnimationFrame(gameLoop);
+}
+
+window.addEventListener('resize', () => { if (bf.style.display !== 'none') drawBg(); });
+</script>
+</body>
+</html>
